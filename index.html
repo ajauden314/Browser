@@ -21,8 +21,11 @@ body.viewing #status{display:flex}
 #status span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #status button{background:none;border:1px solid var(--dim);color:var(--fg);font:inherit;font-size:12px;padding:1px 8px;cursor:pointer}
 #status button:hover,#status button:focus-visible{background:var(--fg);color:var(--bg);text-shadow:none;outline:none}
-#view{display:none;flex:1 1 60%;min-height:0;border:0;width:100%;background:#fff}
-body.viewing #view{display:block}
+#stage{display:none;flex-direction:column;flex:1 1 60%;min-height:0;background:var(--bg)}
+body.viewing #stage{display:flex}
+#stage.fs{position:fixed;inset:0;z-index:20;flex:none}
+#stage:fullscreen{width:100vw;height:100vh}
+#view{display:block;flex:1;min-height:0;border:0;width:100%;background:#fff}
 #out{flex:1 1 100%;overflow-y:auto;padding:10px 14px;min-height:0;white-space:pre-wrap;word-break:break-word}
 body.viewing #out{flex:0 0 34%;border-top:1px solid var(--dim)}
 #out div{min-height:1.45em}
@@ -38,8 +41,8 @@ body.viewing #out{flex:0 0 34%;border-top:1px solid var(--dim)}
 </head>
 <body>
 <div id="tabs" role="tablist"></div>
-<div id="status"><span id="url"></span><button id="bk">back</button><button id="fw">fwd</button><button id="rl">reload</button><button id="ex">open in real tab</button><button id="cl">close view</button></div>
-<iframe id="view" title="page viewer" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
+<div id="stage"><div id="status"><span id="url"></span><button id="bk">back</button><button id="fw">fwd</button><button id="rl">reload</button><button id="ex">open in real tab</button><button id="fs">fullscreen</button><button id="cl">close view</button></div>
+<iframe id="view" referrerpolicy="origin" allow="fullscreen" title="page viewer" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe></div>
 <div id="out" aria-live="polite"></div>
 <div id="bar"><span id="ps">root@ghostnet:~#</span><input id="in" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="command line" placeholder="type a search, a url, or help"></div>
 
@@ -143,7 +146,7 @@ function switchTab(n){cur=n;const t=tabs[n];if(t.i>=0)load(t);else{document.body
 const pageCss='body{margin:0;background:#020804;color:#33ff66;font:15px/1.5 Consolas,"Courier New",monospace;padding:28px}a{color:#33ff66}h1{font-size:22px;margin:0 0 12px}.d{color:#1c9940}pre{margin:0}';
 const pages={
  'ghost://home':()=>'<style>'+pageCss+'</style><pre>   ____ _   _  ___  ____ _____ _   _ _____ _____\n  / ___| | | |/ _ \\/ ___|_   _| \\ | | ____|_   _|\n | |  _| |_| | | | \\___ \\ | | |  \\| |  _|   | |\n | |_| |  _  | |_| |___) || | | |\\  | |___  | |\n  \\____|_| |_|\\___/|____/ |_| |_| \\_|_____| |_|</pre><p class="d">terminal browser. no google. no trackers. own search index.</p><p>type a query in the command line below, or a url.<br>type <b>help</b> for every command.</p>',
- 'ghost://about':()=>'<style>'+pageCss+'</style><h1>about ghostnet</h1><p>GHOSTNET is a single-file browser. Its search engine is a local index of '+(BASE.length+custom.length)+' sites ranked by TF-IDF. Nothing you type leaves this page.</p><p class="d">A static page cannot crawl the web, so the index is small. Grow it with: index add title | url | description</p>',
+ 'ghost://about':()=>'<style>'+pageCss+'</style><h1>about ghostnet</h1><p>GHOSTNET is a single-file browser. Its search engine is a local index of '+(BASE.length+custom.length)+' sites ranked by TF-IDF. Searches also query open indexes (Wikipedia, Hacker News, Stack Overflow, GitHub, Internet Archive) and GHOSTNET re-ranks the combined results. Turn that off with: web off.</p><p class="d">A static page cannot crawl the web, so the index is small. Grow it with: index add title | url | description</p>',
  'ghost://matrix':()=>'<style>body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style><canvas id=c></canvas><script>const c=document.getElementById("c"),x=c.getContext("2d");c.width=innerWidth;c.height=innerHeight;const cols=Math.floor(c.width/14),y=Array(cols).fill(0);setInterval(()=>{x.fillStyle="rgba(0,0,0,.08)";x.fillRect(0,0,c.width,c.height);x.fillStyle="#33ff66";x.font="14px monospace";y.forEach((v,i)=>{x.fillText(String.fromCharCode(0x30A0+Math.random()*96),i*14,v*14);y[i]=v*14>c.height&&Math.random()>.975?0:v+1})},45)<\/script>'
 };
 function load(t){
@@ -171,7 +174,9 @@ function normUrl(s){
 
 /* ---------- commands ---------- */
 const HELP=[
- ['search <q>      query the GHOSTNET index (or just type words)'],
+ ['search <q>      search the web (or just type words)'],
+ ['full            fullscreen the viewer, esc to exit'],
+ ['web on|off      include open web indexes in searches'],
  ['open <url|n>    load a url, or result number n from the last search'],
  ['back / fwd / reload / close   control the viewer'],
  ['ext             open current page in a real browser tab'],
@@ -184,14 +189,39 @@ const HELP=[
  ['proxy           show or change how blocked sites are loaded'],
  ['matrix | about | clear | help']
 ];
-function showResults(q){
-  const r=search(q); last=r.map(x=>x.x.u);
-  say('');say('[*] query "'+q+'" -> '+r.length+' hit'+(r.length===1?'':'s'),'hi');
-  r.forEach((h,i)=>{
-    line([(i+1+'').padStart(2,' ')+'. ',link(h.x.t,'open '+(i+1))]);
-    say('    '+h.x.u,'dim'); if(h.x.d)say('    '+h.x.d.slice(0,80),'dim')});
-  if(!r.length)say('    nothing in the index. try fewer words, or: open <url>','warn');
-  else say('    type a number to open a result','dim');
+const strip=x=>new DOMParser().parseFromString(String(x||''),'text/html').body.textContent.replace(/\s+/g,' ').trim();
+const J=async(u,g)=>{const r=await fetch(u,{signal:g});if(!r.ok)throw new Error('HTTP '+r.status);return r.json()};
+const E=encodeURIComponent;
+const SRC=[
+ ['wikipedia',(q,g)=>J('https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=6&format=json&origin=*&srsearch='+E(q),g).then(j=>j.query.search.map(x=>({t:x.title,u:'https://en.wikipedia.org/wiki/'+E(x.title.replace(/ /g,'_')),d:strip(x.snippet)})))],
+ ['hacker news',(q,g)=>J('https://hn.algolia.com/api/v1/search?tags=story&hitsPerPage=6&query='+E(q),g).then(j=>j.hits.filter(x=>x.title).map(x=>({t:x.title,u:x.url||'https://news.ycombinator.com/item?id='+x.objectID,d:(x.points||0)+' points, '+(x.num_comments||0)+' comments on hacker news'})))],
+ ['stack overflow',(q,g)=>J('https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=relevance&pagesize=6&site=stackoverflow&q='+E(q),g).then(j=>j.items.map(x=>({t:strip(x.title),u:x.link,d:'score '+x.score+(x.is_answered?', answered':', unanswered')})))],
+ ['github',(q,g)=>J('https://api.github.com/search/repositories?per_page=5&q='+E(q),g).then(j=>j.items.map(x=>({t:x.full_name,u:x.html_url,d:(x.description||'')+' ('+x.stargazers_count+' stars)'})))],
+ ['internet archive',(q,g)=>J('https://archive.org/advancedsearch.php?output=json&rows=5&fl[]=identifier&fl[]=title&fl[]=description&sort[]=downloads+desc&q='+E(q),g).then(j=>j.response.docs.map(x=>({t:strip(x.title),u:'https://archive.org/details/'+x.identifier,d:strip([].concat(x.description||'').join(' ')).slice(0,120)})))]
+];
+function rankItems(items,qs){
+  return items.map(x=>{const tt=tok(x.t),dt=tok(x.d||'');let sc=x.bonus||0;
+    qs.forEach(w=>{if(tt.includes(w))sc+=3;else if(w.length>2&&tt.some(t=>t.startsWith(w)))sc+=1.5;if(dt.includes(w))sc+=1});
+    return {...x,sc:sc+Math.max(0,5-x.rank)*.4}}).sort((a,b)=>b.sc-a.sc);
+}
+let sid=0;
+async function showResults(q){
+  const id=++sid, qs=tok(q), fails=[];
+  const items=search(q).map((h,i)=>({t:h.x.t,u:h.x.u,d:h.x.d,src:'index',bonus:2,rank:i}));
+  say('');
+  if(store.get('gn_web',true)){
+    const n=say('[*] querying open indexes ...','dim'), ctl=new AbortController(), to=setTimeout(()=>ctl.abort(),7000);
+    const rs=await Promise.allSettled(SRC.map(([name,f])=>f(q,ctl.signal).then(a=>a.map((x,i)=>({...x,src:name,rank:i})))));
+    clearTimeout(to); n.remove(); if(id!==sid)return;
+    rs.forEach((r,i)=>r.status==='fulfilled'?items.push(...r.value):fails.push(SRC[i][0]));
+  }
+  const seen=new Set(), key=u=>u.toLowerCase().replace(/^https?:\/\/(www\.)?/,'').replace(/\/+$/,'');
+  const r=rankItems(items,qs).filter(x=>{const k=key(x.u);if(seen.has(k))return false;seen.add(k);return true}).slice(0,12);
+  last=r.map(x=>x.u);
+  say('[*] "'+q+'" -> '+r.length+' result'+(r.length===1?'':'s'),'hi');
+  r.forEach((h,i)=>{line([(i+1+'').padStart(2,' ')+'. ',link(h.t,'open '+(i+1)),'  ['+h.src+']']);say('    '+h.u,'dim');if(h.d)say('    '+h.d.slice(0,110),'dim')});
+  say(r.length?'    type a number to open a result':'    no results. try fewer words, or: open <url>',r.length?'dim':'warn');
+  if(fails.length)say('    unreachable: '+fails.join(', '),'warn');
 }
 function run(raw){
   raw=raw.trim(); if(!raw)return;
@@ -213,6 +243,8 @@ function run(raw){
     case 'back':if(t.i>0){t.i--;load(t)}else say('no earlier page','warn');break;
     case 'fwd':case 'forward':if(t.i<t.h.length-1){t.i++;load(t)}else say('no later page','warn');break;
     case 'reload':case 'r':if(t.i>=0)load(t);break;
+    case 'full':case 'fullscreen':case 'fs':document.body.classList.contains('viewing')?toggleFull():say('open a page first','warn');break;
+    case 'web':if(arg==='on'||arg==='off'){store.set('gn_web',arg==='on');say('[+] web results '+arg)}else say('web results: '+(store.get('gn_web',true)?'on':'off')+'. each search sends your words to wikipedia, hacker news, stack overflow, github and internet archive. web on|off','hi');break;
     case 'close':document.body.classList.remove('viewing');break;
     case 'ext':if(t.i>=0&&!t.h[t.i].startsWith('ghost://'))window.open(t.h[t.i],'_blank','noopener');else say('nothing external to open','warn');break;
     case 'tab':
@@ -259,6 +291,16 @@ inp.addEventListener('keydown',e=>{
   else if(e.key==='l'&&e.ctrlKey){e.preventDefault();out.textContent=''}
 });
 document.addEventListener('click',e=>{if(!window.getSelection().toString())inp.focus()});
+function toggleFull(){
+  const st=$('#stage'),b=$('#fs');
+  if(document.fullscreenElement){document.exitFullscreen();return}
+  if(st.classList.contains('fs')){st.classList.remove('fs');b.textContent='fullscreen';return}
+  const fb=()=>{st.classList.add('fs');b.textContent='exit full'};
+  st.requestFullscreen?st.requestFullscreen().catch(fb):fb();
+}
+document.addEventListener('fullscreenchange',()=>{$('#fs').textContent=document.fullscreenElement?'exit full':'fullscreen'});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){$('#stage').classList.remove('fs');$('#fs').textContent='fullscreen'}});
+$('#fs').onclick=()=>run('full');
 window.addEventListener('message',e=>{if(e.source===fr.contentWindow&&e.data&&e.data.gn&&/^https?:/i.test(e.data.url))openUrl(e.data.url)});
 $('#bk').onclick=()=>run('back');$('#fw').onclick=()=>run('fwd');$('#rl').onclick=()=>run('reload');$('#ex').onclick=()=>run('ext');$('#cl').onclick=()=>run('close');
 
@@ -271,7 +313,7 @@ $('#bk').onclick=()=>run('back');$('#fw').onclick=()=>run('fwd');$('#rl').onclic
   await typeLines([
     ['GHOSTNET v1.0 // secure terminal browser','hi'],
     ['[ok] loading search index ... '+(BASE.length+custom.length)+' sites','dim'],
-    ['[ok] trackers: 0   third-party search engines: 0','dim'],
+    ['[ok] web results from open indexes. no google. no trackers.','dim'],
     [bootMsg(),MODE==='none'||MODE==='public'?'warn':'dim'],
     ['[ok] session ready','dim'],
     ['']],90);
