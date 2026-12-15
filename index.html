@@ -119,7 +119,8 @@ const say=(t,c)=>line(t,c), link=(t,cmd)=>({t,cmd});
 async function typeLines(arr,ms){for(const l of arr){say(l[0],l[1]);await new Promise(r=>setTimeout(r,ms))}}
 
 /* ---------- tabs & navigation ---------- */
-let tabs=[{title:'ghost://home',h:[],i:-1}], cur=0, last=[];
+let tabs=[{title:'ghost://home',h:[],i:-1}], cur=0, last=[], PROXY=false;
+const SB='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox';
 function renderTabs(){
   const el=$('#tabs'); el.textContent='';
   tabs.forEach((t,n)=>{const b=document.createElement('button');b.className='tab'+(n===cur?' on':'');b.setAttribute('role','tab');b.textContent='['+(n+1)+'] '+t.title;b.onclick=()=>switchTab(n);el.append(b)});
@@ -134,10 +135,11 @@ const pages={
 };
 function load(t){
   const u=t.h[t.i];
+  fr.setAttribute('sandbox',SB+(u.startsWith('ghost://')||!PROXY?' allow-same-origin':''));
   document.body.classList.add('viewing');
   $('#url').textContent=u;
   if(u.startsWith('ghost://')){fr.removeAttribute('src');fr.srcdoc=(pages[u]||(()=>'<style>'+pageCss+'</style><h1>404</h1><p>no such page: '+u.replace(/</g,'&lt;')+'</p>'))()}
-  else{fr.removeAttribute('srcdoc');fr.src=u}
+  else{fr.removeAttribute('srcdoc');fr.src=PROXY?'/proxy?url='+encodeURIComponent(u):u}
   t.title=u.replace(/^https?:\/\//,'').replace(/^www\./,'').split('/')[0];
   renderTabs();
 }
@@ -145,7 +147,7 @@ function openUrl(u,push=true){
   const t=tabs[cur];
   if(push){t.h=t.h.slice(0,t.i+1);t.h.push(u);t.i++;const hs=store.get('gn_hist',[]);hs.push(u);store.set('gn_hist',hs.slice(-100))}
   load(t); say('[+] connecting '+u+' ...','dim');
-  if(!u.startsWith('ghost://'))say('    if the viewer stays blank the site forbids embedding. run: ext','dim');
+  if(!PROXY&&!u.startsWith('ghost://'))say('    if the viewer stays blank the site forbids embedding. run: ext','dim');
 }
 function normUrl(s){
   if(/^ghost:\/\//.test(s)||/^https?:\/\//i.test(s))return s;
@@ -235,15 +237,18 @@ inp.addEventListener('keydown',e=>{
   else if(e.key==='l'&&e.ctrlKey){e.preventDefault();out.textContent=''}
 });
 document.addEventListener('click',e=>{if(!window.getSelection().toString())inp.focus()});
+window.addEventListener('message',e=>{if(e.source===fr.contentWindow&&e.data&&e.data.gn&&/^https?:/i.test(e.data.url))openUrl(e.data.url)});
 $('#bk').onclick=()=>run('back');$('#fw').onclick=()=>run('fwd');$('#rl').onclick=()=>run('reload');$('#ex').onclick=()=>run('ext');$('#cl').onclick=()=>run('close');
 
 (async()=>{
   const th=store.get('gn_theme','green'); if(th!=='green')document.body.classList.add(th);
   renderTabs(); inp.focus();
+  try{const r=await fetch('/ping');PROXY=r.ok&&(await r.text())==='ghostnet'}catch(e){PROXY=false}
   await typeLines([
     ['GHOSTNET v1.0 // secure terminal browser','hi'],
     ['[ok] loading search index ... '+(BASE.length+custom.length)+' sites','dim'],
     ['[ok] trackers: 0   third-party search engines: 0','dim'],
+    [PROXY?'[ok] proxy online: frame blocking stripped, all sites embeddable':'[!!] file mode: some sites refuse embedding. run ghostnet_server.py to fix','dim'],
     ['[ok] session ready','dim'],
     ['']],90);
   line(['type a search or a url. ',link('help','help'),' lists every command.']);
