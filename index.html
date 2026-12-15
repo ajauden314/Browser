@@ -151,12 +151,12 @@ const pages={
 };
 function load(t){
   const u=t.h[t.i];
-  fr.setAttribute('sandbox',SB+(u.startsWith('ghost://')||MODE==='none'?' allow-same-origin':''));
+  fr.setAttribute('sandbox',SB+(u.startsWith('ghost://')||MODE==='none'||MODE==='worker'||isOnion(u)?' allow-same-origin':''));
   document.body.classList.add('viewing');
   $('#url').textContent=u;
   if(u.startsWith('ghost://')){fr.removeAttribute('src');fr.srcdoc=(pages[u]||(()=>'<style>'+pageCss+'</style><h1>404</h1><p>no such page: '+u.replace(/</g,'&lt;')+'</p>'))()}
-  else if(MODE==='public'){fr.removeAttribute('src');loadPublic(u)}
-  else{fr.removeAttribute('srcdoc');fr.src=MODE==='local'?'/proxy?url='+encodeURIComponent(u):MODE==='worker'?WORKER+'?url='+encodeURIComponent(u):u}
+  else if(MODE==='public'&&!isOnion(u)){fr.removeAttribute('src');loadPublic(u)}
+  else{fr.removeAttribute('srcdoc');fr.src=isOnion(u)?u:MODE==='local'?'/proxy?url='+encodeURIComponent(u):MODE==='worker'?WORKER+'?url='+encodeURIComponent(u):u}
   t.title=u.replace(/^https?:\/\//,'').replace(/^www\./,'').split('/')[0];
   renderTabs();
 }
@@ -164,11 +164,13 @@ function openUrl(u,push=true){
   const t=tabs[cur];
   if(push){t.h=t.h.slice(0,t.i+1);t.h.push(u);t.i++;const hs=store.get('gn_hist',[]);hs.push(u);store.set('gn_hist',hs.slice(-100))}
   load(t); say('[+] connecting '+u+' ...','dim');
-  if(MODE==='none'&&!u.startsWith('ghost://'))say('    if the viewer stays blank the site forbids embedding. run: ext','dim');
+  if(isOnion(u))say('    .onion pages load directly, so this only works in a browser that routes through Tor (Tor Browser). if the viewer stays blank, run: ext','warn');
+  else if(MODE==='none'&&!u.startsWith('ghost://'))say('    if the viewer stays blank the site forbids embedding. run: ext','dim');
 }
+function isOnion(u){try{return new URL(u).hostname.endsWith('.onion')}catch(e){return false}}
 function normUrl(s){
   if(/^ghost:\/\//.test(s)||/^https?:\/\//i.test(s))return s;
-  if(/^(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?(\/\S*)?$/i.test(s))return 'https://'+s;
+  if(/^(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?(\/\S*)?$/i.test(s))return (/^[^\/:]*\.onion([:\/]|$)/i.test(s)?'http://':'https://')+s;
   return null;
 }
 
