@@ -119,7 +119,20 @@ const say=(t,c)=>line(t,c), link=(t,cmd)=>({t,cmd});
 async function typeLines(arr,ms){for(const l of arr){say(l[0],l[1]);await new Promise(r=>setTimeout(r,ms))}}
 
 /* ---------- tabs & navigation ---------- */
-let tabs=[{title:'ghost://home',h:[],i:-1}], cur=0, last=[], PROXY=false;
+let tabs=[{title:'ghost://home',h:[],i:-1}], cur=0, last=[], MODE='none', WORKER='';
+const DEFAULT_PROXY=''; /* paste your Cloudflare Worker url here to bake it in, or use the "proxy set" command */
+const INJ='<script>(function(){function go(u){parent.postMessage({gn:1,url:u},"*")}document.addEventListener("click",function(e){var a=e.target.closest&&e.target.closest("a[href]");if(!a)return;var h=a.getAttribute("href");if(!h||/^(javascript|mailto|tel):/i.test(h))return;e.preventDefault();if(h.charAt(0)==="#"){var el=document.getElementById(h.slice(1))||document.getElementsByName(h.slice(1))[0];if(el)el.scrollIntoView();return}try{go(new URL(h,document.baseURI).href)}catch(x){}},true);document.addEventListener("submit",function(e){var f=e.target;if((f.method||"get").toLowerCase()!=="get")return;e.preventDefault();try{var u=new URL(f.getAttribute("action")||"",document.baseURI);new FormData(f).forEach(function(v,k){if(typeof v==="string")u.searchParams.set(k,v)});go(u.href)}catch(x){}},true)})();<\/script>';
+async function loadPublic(u){
+  try{
+    const r=await fetch('https://api.allorigins.win/raw?url='+encodeURIComponent(u));
+    if(!r.ok)throw new Error('relay returned HTTP '+r.status);
+    let h=await r.text(); if(tabs[cur].h[tabs[cur].i]!==u)return;
+    h=h.replace(/<meta[^>]+http-equiv=["']?content-security-policy[^>]*>/gi,'');
+    const base='<base href="'+u.replace(/"/g,'%22')+'">', m=h.match(/<head[^>]*>/i);
+    fr.srcdoc=m?h.replace(m[0],()=>m[0]+base+INJ):base+INJ+h;
+  }catch(e){say('[!!] public relay failed: '+e.message,'err')}
+}
+function bootMsg(){return {local:'[ok] proxy online (local server): all sites embeddable',worker:'[ok] proxy online (worker): all sites embeddable',public:'[!!] public relay mode: page urls pass through api.allorigins.win',none:'[!!] no proxy: many sites refuse embedding. type "proxy" for options'}[MODE]}
 const SB='allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox';
 function renderTabs(){
   const el=$('#tabs'); el.textContent='';
@@ -135,11 +148,12 @@ const pages={
 };
 function load(t){
   const u=t.h[t.i];
-  fr.setAttribute('sandbox',SB+(u.startsWith('ghost://')||!PROXY?' allow-same-origin':''));
+  fr.setAttribute('sandbox',SB+(u.startsWith('ghost://')||MODE==='none'?' allow-same-origin':''));
   document.body.classList.add('viewing');
   $('#url').textContent=u;
   if(u.startsWith('ghost://')){fr.removeAttribute('src');fr.srcdoc=(pages[u]||(()=>'<style>'+pageCss+'</style><h1>404</h1><p>no such page: '+u.replace(/</g,'&lt;')+'</p>'))()}
-  else{fr.removeAttribute('srcdoc');fr.src=PROXY?'/proxy?url='+encodeURIComponent(u):u}
+  else if(MODE==='public'){fr.removeAttribute('src');loadPublic(u)}
+  else{fr.removeAttribute('srcdoc');fr.src=MODE==='local'?'/proxy?url='+encodeURIComponent(u):MODE==='worker'?WORKER+'?url='+encodeURIComponent(u):u}
   t.title=u.replace(/^https?:\/\//,'').replace(/^www\./,'').split('/')[0];
   renderTabs();
 }
@@ -147,7 +161,7 @@ function openUrl(u,push=true){
   const t=tabs[cur];
   if(push){t.h=t.h.slice(0,t.i+1);t.h.push(u);t.i++;const hs=store.get('gn_hist',[]);hs.push(u);store.set('gn_hist',hs.slice(-100))}
   load(t); say('[+] connecting '+u+' ...','dim');
-  if(!PROXY&&!u.startsWith('ghost://'))say('    if the viewer stays blank the site forbids embedding. run: ext','dim');
+  if(MODE==='none'&&!u.startsWith('ghost://'))say('    if the viewer stays blank the site forbids embedding. run: ext','dim');
 }
 function normUrl(s){
   if(/^ghost:\/\//.test(s)||/^https?:\/\//i.test(s))return s;
@@ -167,6 +181,7 @@ const HELP=[
  ['index add <title> | <url> | <description>   teach the search engine a site'],
  ['index list | index rm <n>     manage your custom entries'],
  ['theme green|amber|cyan   recolor the terminal'],
+ ['proxy           show or change how blocked sites are loaded'],
  ['matrix | about | clear | help']
 ];
 function showResults(q){
@@ -221,6 +236,13 @@ function run(raw){
       else if(sub==='list'){say(custom.length?'custom entries:':'no custom entries yet','dim');custom.forEach((e,i)=>say((i+1)+'. '+e[0]+'  '+e[1]))}
       else if(sub==='rm'&&custom[+r[0]-1]){const e=custom.splice(+r[0]-1,1);store.set('gn_custom',custom);say('removed '+e[0][0])}
       else say('usage: index add | index list | index rm <n>','warn');break}
+    case 'proxy':{
+      const [sub,...r]=rest;
+      if(sub==='set'&&/^https:\/\//i.test(r[0]||'')){WORKER=r[0].replace(/\/+$/,'')+'/';store.set('gn_worker',WORKER);if(MODE!=='local')MODE='worker';say('[+] worker proxy saved. run: reload')}
+      else if(sub==='clear'){WORKER='';store.set('gn_worker','');if(MODE==='worker')MODE=store.get('gn_public',false)?'public':'none';say('[+] worker proxy cleared')}
+      else if(sub==='public'&&(r[0]==='on'||r[0]==='off')){store.set('gn_public',r[0]==='on');if(MODE==='none'||MODE==='public')MODE=r[0]==='on'?'public':'none';say(r[0]==='on'?'[!!] public relay on: page urls are sent to api.allorigins.win. run: reload':'[+] public relay off','warn')}
+      else{say('mode: '+MODE+(WORKER?'  worker: '+WORKER:''),'hi');say('proxy set https://NAME.workers.dev   use your own worker (best, see ghostnet-worker.js)');say('proxy clear                         forget the worker');say('proxy public on|off                third-party relay, no setup, less private')}
+      break}
     case 'theme':if(['green','amber','cyan'].includes(arg)){document.body.className=(arg==='green'?'':arg)+(document.body.classList.contains('viewing')?' viewing':'');store.set('gn_theme',arg)}else say('themes: green amber cyan','warn');break;
     default:{
       const u=normUrl(raw); if(u&&!/\s/.test(raw))openUrl(u); else showResults(raw)}
@@ -243,12 +265,14 @@ $('#bk').onclick=()=>run('back');$('#fw').onclick=()=>run('fwd');$('#rl').onclic
 (async()=>{
   const th=store.get('gn_theme','green'); if(th!=='green')document.body.classList.add(th);
   renderTabs(); inp.focus();
-  try{const r=await fetch('/ping');PROXY=r.ok&&(await r.text())==='ghostnet'}catch(e){PROXY=false}
+  try{const r=await fetch('/ping');if(r.ok&&(await r.text())==='ghostnet')MODE='local'}catch(e){}
+  WORKER=store.get('gn_worker',DEFAULT_PROXY)||''; if(WORKER)WORKER=WORKER.replace(/\/+$/,'')+'/';
+  if(MODE!=='local')MODE=WORKER?'worker':store.get('gn_public',false)?'public':'none';
   await typeLines([
     ['GHOSTNET v1.0 // secure terminal browser','hi'],
     ['[ok] loading search index ... '+(BASE.length+custom.length)+' sites','dim'],
     ['[ok] trackers: 0   third-party search engines: 0','dim'],
-    [PROXY?'[ok] proxy online: frame blocking stripped, all sites embeddable':'[!!] file mode: some sites refuse embedding. run ghostnet_server.py to fix','dim'],
+    [bootMsg(),MODE==='none'||MODE==='public'?'warn':'dim'],
     ['[ok] session ready','dim'],
     ['']],90);
   line(['type a search or a url. ',link('help','help'),' lists every command.']);
