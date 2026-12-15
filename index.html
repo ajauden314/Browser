@@ -161,12 +161,14 @@ function load(t){
   renderTabs();
 }
 function openUrl(u,push=true){
+  u=unBing(u);
   const t=tabs[cur];
   if(push){t.h=t.h.slice(0,t.i+1);t.h.push(u);t.i++;const hs=store.get('gn_hist',[]);hs.push(u);store.set('gn_hist',hs.slice(-100))}
   load(t); say('[+] connecting '+u+' ...','dim');
   if(isOnion(u))say('    .onion pages load directly, so this only works in a browser that routes through Tor (Tor Browser). if the viewer stays blank, run: ext','warn');
   else if(MODE==='none'&&!u.startsWith('ghost://'))say('    if the viewer stays blank the site forbids embedding. run: ext','dim');
 }
+function unBing(u){try{const x=new URL(u),n=x.hostname;if((n==='bing.com'||n.endsWith('.bing.com'))&&x.pathname.startsWith('/ck/a')){let v=x.searchParams.get('u');if(v&&v.startsWith('a1')){v=v.slice(2).replace(/-/g,'+').replace(/_/g,'/');while(v.length%4)v+='=';let d=atob(v);try{d=decodeURIComponent(escape(d))}catch(e){}if(/^https?:/i.test(d))return d}}}catch(e){}return u}
 function isOnion(u){try{return new URL(u).hostname.endsWith('.onion')}catch(e){return false}}
 function normUrl(s){
   if(/^ghost:\/\//.test(s)||/^https?:\/\//i.test(s))return s;
