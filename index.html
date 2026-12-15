@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GHOSTNET // terminal browser</title>
+<style>
+:root{--fg:#33ff66;--dim:#1c9940;--bg:#020804;--panel:#05120a;--warn:#ffb000;--err:#ff5050;--glow:0 0 6px rgba(51,255,102,.55)}
+body.amber{--fg:#ffb000;--dim:#a06f00;--bg:#080500;--panel:#120c02;--glow:0 0 6px rgba(255,176,0,.5)}
+body.cyan{--fg:#35e8ff;--dim:#1a8a99;--bg:#010709;--panel:#04141a;--glow:0 0 6px rgba(53,232,255,.5)}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.45 "Cascadia Mono","Consolas","Courier New",monospace;display:flex;flex-direction:column;overflow:hidden;text-shadow:var(--glow)}
+body::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px);z-index:9}
+#tabs{display:flex;gap:2px;border-bottom:1px solid var(--dim);background:var(--panel);overflow-x:auto;flex:none}
+.tab{padding:6px 12px;border:0;border-right:1px solid var(--dim);background:none;color:var(--dim);font:inherit;cursor:pointer;white-space:nowrap;max-width:200px;overflow:hidden;text-overflow:ellipsis}
+.tab.on{color:var(--bg);background:var(--fg);text-shadow:none}
+.tab.new{color:var(--fg)}
+#status{display:none;flex:none;padding:3px 12px;border-bottom:1px solid var(--dim);background:var(--panel);color:var(--dim);font-size:13px;gap:14px;align-items:center}
+body.viewing #status{display:flex}
+#status span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#status button{background:none;border:1px solid var(--dim);color:var(--fg);font:inherit;font-size:12px;padding:1px 8px;cursor:pointer}
+#status button:hover,#status button:focus-visible{background:var(--fg);color:var(--bg);text-shadow:none;outline:none}
+#view{display:none;flex:1 1 60%;min-height:0;border:0;width:100%;background:#fff}
+body.viewing #view{display:block}
+#out{flex:1 1 100%;overflow-y:auto;padding:10px 14px;min-height:0;white-space:pre-wrap;word-break:break-word}
+body.viewing #out{flex:0 0 34%;border-top:1px solid var(--dim)}
+#out div{min-height:1.45em}
+.dim{color:var(--dim)}.warn{color:var(--warn)}.err{color:var(--err)}.hi{font-weight:700}
+.lnk{color:var(--fg);text-decoration:underline;cursor:pointer;background:none;border:0;font:inherit;padding:0;text-align:left}
+.lnk:hover,.lnk:focus-visible{background:var(--fg);color:var(--bg);text-shadow:none;outline:none}
+#bar{display:flex;gap:8px;padding:8px 14px;border-top:1px solid var(--dim);background:var(--panel);flex:none;align-items:center}
+#ps{white-space:nowrap;color:var(--dim)}
+#in{flex:1;min-width:0;background:none;border:0;outline:0;color:var(--fg);font:inherit;text-shadow:inherit;caret-color:var(--fg)}
+@media(max-width:640px){#ps{display:none}body.viewing #out{flex-basis:40%}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<div id="tabs" role="tablist"></div>
+<div id="status"><span id="url"></span><button id="bk">back</button><button id="fw">fwd</button><button id="rl">reload</button><button id="ex">open in real tab</button><button id="cl">close view</button></div>
+<iframe id="view" title="page viewer" sandbox="allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox"></iframe>
+<div id="out" aria-live="polite"></div>
+<div id="bar"><span id="ps">root@ghostnet:~#</span><input id="in" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="command line" placeholder="type a search, a url, or help"></div>
+
+<script>
+"use strict";
+const $=s=>document.querySelector(s), out=$('#out'), inp=$('#in'), fr=$('#view');
+const store={get(k,d){try{const v=JSON.parse(localStorage.getItem(k));return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+/* ---------- GHOSTNET search engine: built-in index + your own entries ---------- */
+const BASE=[
+["Wikipedia","https://en.wikipedia.org","free encyclopedia articles knowledge reference","wiki encyclopedia"],
+["Hacker News","https://news.ycombinator.com","tech startup programming news discussion","hn y combinator"],
+["GitHub","https://github.com","code repositories open source version control git","git repo"],
+["MDN Web Docs","https://developer.mozilla.org","web development html css javascript documentation","mdn js docs"],
+["Stack Overflow","https://stackoverflow.com","programming questions answers developers","code help"],
+["Internet Archive","https://archive.org","digital library books websites movies music preserved","wayback books"],
+["Wayback Machine","https://web.archive.org","archived old versions of websites history","archive snapshot"],
+["Electronic Frontier Foundation","https://www.eff.org","digital privacy rights surveillance free speech","eff privacy"],
+["Tor Project","https://www.torproject.org","anonymous browsing onion routing privacy censorship","tor anonymity"],
+["OWASP","https://owasp.org","web application security top ten vulnerabilities cheat sheets","security appsec"],
+["Kali Linux","https://www.kali.org","penetration testing security distribution tools","pentest hacking"],
+["Exploit Database","https://www.exploit-db.com","public exploits vulnerabilities cve archive","exploits cve"],
+["Have I Been Pwned","https://haveibeenpwned.com","check email data breach leaked passwords","breach pwned"],
+["CyberChef","https://gchq.github.io/CyberChef","encode decode encrypt hash data analysis swiss army knife","crypto decode"],
+["Krebs on Security","https://krebsonsecurity.com","cybercrime investigative security journalism","krebs"],
+["Schneier on Security","https://www.schneier.com","security cryptography blog essays","bruce schneier crypto"],
+["Hackaday","https://hackaday.com","hardware hacking electronics projects diy","maker hardware"],
+["Ars Technica","https://arstechnica.com","technology science news analysis","tech news"],
+["Wired","https://www.wired.com","technology culture science news","tech culture"],
+["Linux Kernel Archives","https://www.kernel.org","linux kernel source releases","linux kernel"],
+["Debian","https://www.debian.org","universal operating system linux distribution","linux distro"],
+["Arch Wiki","https://wiki.archlinux.org","linux documentation configuration guides","linux arch docs"],
+["Python Docs","https://docs.python.org/3","python programming language documentation tutorial","python"],
+["Rust Language","https://www.rust-lang.org","systems programming memory safety language","rust"],
+["The Go Programming Language","https://go.dev","go golang programming language docs","golang"],
+["Project Gutenberg","https://www.gutenberg.org","free ebooks public domain classic literature","books ebooks"],
+["arXiv","https://arxiv.org","research papers preprints physics math computer science","papers science"],
+["NASA","https://www.nasa.gov","space exploration missions science images","space rockets"],
+["OpenStreetMap","https://www.openstreetmap.org","open maps geography navigation","maps"],
+["Wolfram Alpha","https://www.wolframalpha.com","computational knowledge math calculator answers","math calc"],
+["XKCD","https://xkcd.com","webcomic science math programming humor","comic funny"],
+["Lobsters","https://lobste.rs","computing links discussion community","lobsters tech"],
+["SecLists / Packet Storm","https://packetstormsecurity.com","security advisories tools exploits papers","security tools"],
+["Shodan","https://www.shodan.io","search engine internet connected devices","iot scanner"],
+["Cloudflare Radar","https://radar.cloudflare.com","internet traffic trends outages attacks","internet stats"],
+["Unix Terminal Basics (Linux Journey)","https://linuxjourney.com","learn linux command line shell bash","terminal bash learn"],
+["Explain Shell","https://explainshell.com","explain shell commands bash arguments","bash command"],
+["Can I Use","https://caniuse.com","browser support web features compatibility","compat css"],
+["Hack The Box","https://www.hackthebox.com","hacking labs capture the flag ctf training","ctf training"],
+["PicoCTF","https://picoctf.org","beginner capture the flag security competition","ctf learn"],
+["Rosetta Code","https://rosettacode.org","programming tasks solved in many languages","algorithms languages"]
+];
+let custom=store.get('gn_custom',[]);
+const tok=s=>(s.toLowerCase().match(/[a-z0-9]+/g)||[]);
+function docs(){return BASE.concat(custom).map(([t,u,d,k])=>({t,u,d:d||'',k:k||'',tt:tok(t),bt:tok(d+' '+(k||''))}))}
+function search(q){
+  const qs=tok(q); if(!qs.length) return [];
+  const D=docs(), N=D.length, df={};
+  qs.forEach(w=>{df[w]=D.filter(x=>x.tt.concat(x.bt).some(t=>t===w||(w.length>2&&t.startsWith(w)))).length});
+  return D.map(x=>{let s=0;
+    qs.forEach(w=>{const idf=Math.log(1+N/(1+df[w]));
+      x.tt.forEach(t=>{if(t===w)s+=3*idf;else if(w.length>2&&t.startsWith(w))s+=1.5*idf});
+      x.bt.forEach(t=>{if(t===w)s+=1*idf;else if(w.length>2&&t.startsWith(w))s+=.5*idf});
+      if(x.u.toLowerCase().includes(w))s+=.5});
+    return {x,s}}).filter(r=>r.s>0).sort((a,b)=>b.s-a.s).slice(0,10);
+}
+
+/* ---------- terminal output helpers ---------- */
+function line(parts,cls){
+  const d=document.createElement('div'); if(cls)d.className=cls;
+  [].concat(parts).forEach(p=>{
+    if(typeof p==='string')d.append(p);
+    else{const b=document.createElement('button');b.className='lnk';b.textContent=p.t;b.onclick=()=>{inp.value='';run(p.cmd)};d.append(b)}});
+  out.append(d); out.scrollTop=out.scrollHeight; return d;
+}
+const say=(t,c)=>line(t,c), link=(t,cmd)=>({t,cmd});
+async function typeLines(arr,ms){for(const l of arr){say(l[0],l[1]);await new Promise(r=>setTimeout(r,ms))}}
+
+/* ---------- tabs & navigation ---------- */
+let tabs=[{title:'ghost://home',h:[],i:-1}], cur=0, last=[];
+function renderTabs(){
+  const el=$('#tabs'); el.textContent='';
+  tabs.forEach((t,n)=>{const b=document.createElement('button');b.className='tab'+(n===cur?' on':'');b.setAttribute('role','tab');b.textContent='['+(n+1)+'] '+t.title;b.onclick=()=>switchTab(n);el.append(b)});
+  const nb=document.createElement('button');nb.className='tab new';nb.textContent='[+]';nb.title='new tab';nb.onclick=()=>run('tab new');el.append(nb);
+}
+function switchTab(n){cur=n;const t=tabs[n];if(t.i>=0)load(t);else{document.body.classList.remove('viewing');fr.removeAttribute('src');fr.removeAttribute('srcdoc')}renderTabs()}
+const pageCss='body{margin:0;background:#020804;color:#33ff66;font:15px/1.5 Consolas,"Courier New",monospace;padding:28px}a{color:#33ff66}h1{font-size:22px;margin:0 0 12px}.d{color:#1c9940}pre{margin:0}';
+const pages={
+ 'ghost://home':()=>'<style>'+pageCss+'</style><pre>   ____ _   _  ___  ____ _____ _   _ _____ _____\n  / ___| | | |/ _ \\/ ___|_   _| \\ | | ____|_   _|\n | |  _| |_| | | | \\___ \\ | | |  \\| |  _|   | |\n | |_| |  _  | |_| |___) || | | |\\  | |___  | |\n  \\____|_| |_|\\___/|____/ |_| |_| \\_|_____| |_|</pre><p class="d">terminal browser. no google. no trackers. own search index.</p><p>type a query in the command line below, or a url.<br>type <b>help</b> for every command.</p>',
+ 'ghost://about':()=>'<style>'+pageCss+'</style><h1>about ghostnet</h1><p>GHOSTNET is a single-file browser. Its search engine is a local index of '+(BASE.length+custom.length)+' sites ranked by TF-IDF. Nothing you type leaves this page.</p><p class="d">A static page cannot crawl the web, so the index is small. Grow it with: index add title | url | description</p>',
+ 'ghost://matrix':()=>'<style>body{margin:0;background:#000;overflow:hidden}canvas{display:block}</style><canvas id=c></canvas><script>const c=document.getElementById("c"),x=c.getContext("2d");c.width=innerWidth;c.height=innerHeight;const cols=Math.floor(c.width/14),y=Array(cols).fill(0);setInterval(()=>{x.fillStyle="rgba(0,0,0,.08)";x.fillRect(0,0,c.width,c.height);x.fillStyle="#33ff66";x.font="14px monospace";y.forEach((v,i)=>{x.fillText(String.fromCharCode(0x30A0+Math.random()*96),i*14,v*14);y[i]=v*14>c.height&&Math.random()>.975?0:v+1})},45)<\/script>'
+};
+function load(t){
+  const u=t.h[t.i];
+  document.body.classList.add('viewing');
+  $('#url').textContent=u;
+  if(u.startsWith('ghost://')){fr.removeAttribute('src');fr.srcdoc=(pages[u]||(()=>'<style>'+pageCss+'</style><h1>404</h1><p>no such page: '+u.replace(/</g,'&lt;')+'</p>'))()}
+  else{fr.removeAttribute('srcdoc');fr.src=u}
+  t.title=u.replace(/^https?:\/\//,'').replace(/^www\./,'').split('/')[0];
+  renderTabs();
+}
+function openUrl(u,push=true){
+  const t=tabs[cur];
+  if(push){t.h=t.h.slice(0,t.i+1);t.h.push(u);t.i++;const hs=store.get('gn_hist',[]);hs.push(u);store.set('gn_hist',hs.slice(-100))}
+  load(t); say('[+] connecting '+u+' ...','dim');
+  if(!u.startsWith('ghost://'))say('    if the viewer stays blank the site forbids embedding. run: ext','dim');
+}
+function normUrl(s){
+  if(/^ghost:\/\//.test(s)||/^https?:\/\//i.test(s))return s;
+  if(/^(localhost|[\w-]+(\.[\w-]+)+)(:\d+)?(\/\S*)?$/i.test(s))return 'https://'+s;
+  return null;
+}
+
+/* ---------- commands ---------- */
+const HELP=[
+ ['search <q>      query the GHOSTNET index (or just type words)'],
+ ['open <url|n>    load a url, or result number n from the last search'],
+ ['back / fwd / reload / close   control the viewer'],
+ ['ext             open current page in a real browser tab'],
+ ['tab new | tab close | tab <n>   manage tabs'],
+ ['bm add | bm list | bm <n>      bookmarks'],
+ ['history | history clear'],
+ ['index add <title> | <url> | <description>   teach the search engine a site'],
+ ['index list | index rm <n>     manage your custom entries'],
+ ['theme green|amber|cyan   recolor the terminal'],
+ ['matrix | about | clear | help']
+];
+function showResults(q){
+  const r=search(q); last=r.map(x=>x.x.u);
+  say('');say('[*] query "'+q+'" -> '+r.length+' hit'+(r.length===1?'':'s'),'hi');
+  r.forEach((h,i)=>{
+    line([(i+1+'').padStart(2,' ')+'. ',link(h.x.t,'open '+(i+1))]);
+    say('    '+h.x.u,'dim'); if(h.x.d)say('    '+h.x.d.slice(0,80),'dim')});
+  if(!r.length)say('    nothing in the index. try fewer words, or: open <url>','warn');
+  else say('    type a number to open a result','dim');
+}
+function run(raw){
+  raw=raw.trim(); if(!raw)return;
+  line([{t:'root@ghostnet:~# '+raw,cmd:raw}],'dim');
+  const hist=store.get('gn_cmd',[]);hist.push(raw);store.set('gn_cmd',hist.slice(-50));hp=hist.length;
+  const [c0,...rest]=raw.split(/\s+/), c=c0.toLowerCase(), arg=rest.join(' ');
+  const t=tabs[cur];
+  if(/^\d+$/.test(raw)&&last[+raw-1])return openUrl(last[+raw-1]);
+  switch(c){
+    case 'help':case '?':HELP.forEach(h=>say(h[0]));break;
+    case 'clear':case 'cls':out.textContent='';break;
+    case 'about':openUrl('ghost://about');break;
+    case 'matrix':openUrl('ghost://matrix');break;
+    case 'home':openUrl('ghost://home');break;
+    case 'search':case 's':case 'find':arg?showResults(arg):say('usage: search <query>','warn');break;
+    case 'open':case 'go':case 'goto':{
+      if(/^\d+$/.test(arg)&&last[+arg-1])return openUrl(last[+arg-1]);
+      const u=normUrl(arg); u?openUrl(u):say('not a url. to search instead: search '+arg,'err');break}
+    case 'back':if(t.i>0){t.i--;load(t)}else say('no earlier page','warn');break;
+    case 'fwd':case 'forward':if(t.i<t.h.length-1){t.i++;load(t)}else say('no later page','warn');break;
+    case 'reload':case 'r':if(t.i>=0)load(t);break;
+    case 'close':document.body.classList.remove('viewing');break;
+    case 'ext':if(t.i>=0&&!t.h[t.i].startsWith('ghost://'))window.open(t.h[t.i],'_blank','noopener');else say('nothing external to open','warn');break;
+    case 'tab':
+      if(arg==='new'){tabs.push({title:'ghost://home',h:[],i:-1});switchTab(tabs.length-1);say('[+] tab '+tabs.length+' opened','dim')}
+      else if(arg==='close'){if(tabs.length>1){tabs.splice(cur,1);switchTab(Math.min(cur,tabs.length-1))}else say('cannot close the last tab','warn')}
+      else if(/^\d+$/.test(arg)&&tabs[+arg-1])switchTab(+arg-1);else say('usage: tab new | tab close | tab <n>','warn');break;
+    case 'bm':case 'bookmark':{
+      let b=store.get('gn_bm',[]);
+      if(arg==='add'){const u=t.h[t.i];if(!u)say('no page to bookmark','warn');else if(!b.includes(u)){b.push(u);store.set('gn_bm',b);say('[+] bookmarked '+u)}else say('already bookmarked','dim')}
+      else if(/^\d+$/.test(arg)&&b[+arg-1])openUrl(b[+arg-1]);
+      else{last=b;say(b.length?'bookmarks:':'no bookmarks yet. open a page, then: bm add','dim');b.forEach((u,i)=>line([(i+1)+'. ',link(u,'bm '+(i+1))]))}break}
+    case 'history':{
+      if(arg==='clear'){store.set('gn_hist',[]);say('history wiped')}
+      else{const h=store.get('gn_hist',[]).slice(-15);last=h;h.length?h.forEach((u,i)=>line([(i+1)+'. ',link(u,'open '+(i+1))])):say('history is empty','dim')}break}
+    case 'index':{
+      const [sub,...r]=rest;
+      if(sub==='add'){const p=r.join(' ').split('|').map(s=>s.trim());
+        const u=normUrl(p[1]||'');
+        if(p.length<2||!p[0]||!u)say('usage: index add title | url | description','warn');
+        else{custom.push([p[0],u,p[2]||'','']);store.set('gn_custom',custom);say('[+] indexed "'+p[0]+'" ('+(BASE.length+custom.length)+' sites total)')}}
+      else if(sub==='list'){say(custom.length?'custom entries:':'no custom entries yet','dim');custom.forEach((e,i)=>say((i+1)+'. '+e[0]+'  '+e[1]))}
+      else if(sub==='rm'&&custom[+r[0]-1]){const e=custom.splice(+r[0]-1,1);store.set('gn_custom',custom);say('removed '+e[0][0])}
+      else say('usage: index add | index list | index rm <n>','warn');break}
+    case 'theme':if(['green','amber','cyan'].includes(arg)){document.body.className=(arg==='green'?'':arg)+(document.body.classList.contains('viewing')?' viewing':'');store.set('gn_theme',arg)}else say('themes: green amber cyan','warn');break;
+    default:{
+      const u=normUrl(raw); if(u&&!/\s/.test(raw))openUrl(u); else showResults(raw)}
+  }
+}
+
+/* ---------- wiring ---------- */
+let hp=0;
+inp.addEventListener('keydown',e=>{
+  const h=store.get('gn_cmd',[]);
+  if(e.key==='Enter'){const v=inp.value;inp.value='';run(v)}
+  else if(e.key==='ArrowUp'){e.preventDefault();if(hp>0){hp--;inp.value=h[hp]||''}}
+  else if(e.key==='ArrowDown'){e.preventDefault();if(hp<h.length-1){hp++;inp.value=h[hp]}else{hp=h.length;inp.value=''}}
+  else if(e.key==='l'&&e.ctrlKey){e.preventDefault();out.textContent=''}
+});
+document.addEventListener('click',e=>{if(!window.getSelection().toString())inp.focus()});
+$('#bk').onclick=()=>run('back');$('#fw').onclick=()=>run('fwd');$('#rl').onclick=()=>run('reload');$('#ex').onclick=()=>run('ext');$('#cl').onclick=()=>run('close');
+
+(async()=>{
+  const th=store.get('gn_theme','green'); if(th!=='green')document.body.classList.add(th);
+  renderTabs(); inp.focus();
+  await typeLines([
+    ['GHOSTNET v1.0 // secure terminal browser','hi'],
+    ['[ok] loading search index ... '+(BASE.length+custom.length)+' sites','dim'],
+    ['[ok] trackers: 0   third-party search engines: 0','dim'],
+    ['[ok] session ready','dim'],
+    ['']],90);
+  line(['type a search or a url. ',link('help','help'),' lists every command.']);
+  openUrl('ghost://home',true);
+})();
+</script>
+</body>
+</html>
